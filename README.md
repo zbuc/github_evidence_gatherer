@@ -82,20 +82,21 @@ On the first run, the application will:
 1. Open a Chromium browser window
 2. Navigate to GitHub's login page
 3. Wait for you to complete authentication
-4. Keep the browser open while running (to preserve session)
-5. Save your authentication state for future runs
+4. Save your authentication state (cookies, session data)
+5. Close the login browser
+6. Reopen in headless mode to process URLs
 
 **Steps:**
 1. Run `python src/main.py --urls urls.txt`
 2. A browser window will open to GitHub's login page
 3. Log in to GitHub (including 2FA/SSO if required)
 4. Once logged in, return to the terminal and press Enter
-5. The script will continue with the browser visible (for the first run only)
-6. Your authentication will be saved in `config/auth_data/`
-7. All URLs will be processed and saved as PDFs
+5. The browser will close and your authentication will be saved to `config/auth_data/storage_state.json`
+6. A new headless browser will open and process all URLs with your authentication
 
 **Subsequent Runs:**
 - The application will run in headless mode using your saved authentication
+- Authentication state is loaded from `config/auth_data/storage_state.json`
 - Authentication expires after 7 days, then you'll be prompted to re-authenticate
 - Authentication data is automatically excluded from git (via `.gitignore`)
 
@@ -142,9 +143,12 @@ pytest tests/ --browser firefox
 - **PDF Export**: Automatically exports pages to PDF (Chrome print-to-PDF quality)
   - Waits for page to fully load before exporting
   - High-quality rendering matching browser print-to-PDF
+  - **Pull Request Enhancement**: Automatically clicks "View details" button on PR pages to expand merge details before capturing
 
 - **Headless Operation**: Runs in headless mode after initial authentication
-- **Persistent Context**: Uses Chromium persistent context for reliable session management
+- **Persistent Sessions**: Uses Playwright's storage_state API to save and restore authentication
+  - Saves cookies, localStorage, and session data
+  - More reliable than persistent contexts for authentication persistence
 
 ## Development
 
@@ -157,16 +161,18 @@ The project uses:
 ### Key Components
 
 - `src/auth.py` - `AuthManager` class handles:
-  - Authentication state persistence
+  - Authentication state persistence using storage_state API
+  - Saves and loads cookies, localStorage, and session data
   - Expiration checking (configurable, default 7 days)
   - Interactive login flow
-  - Persistent browser context management
+  - Browser and context lifecycle management
 
 - `src/main.py` - Main application that:
   - Parses command-line arguments for URL file input
   - Validates GitHub URLs and filters invalid ones
   - Uses `AuthManager` to get authenticated context
   - Processes multiple URLs in batch with progress tracking
+  - Automatically clicks "View details" on PR pages to expand merge information
   - Generates smart filenames from URL structure
   - Exports pages to PDF in the `out/` directory
   - Provides detailed summary of successful/failed exports

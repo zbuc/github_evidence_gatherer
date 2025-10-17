@@ -1,14 +1,13 @@
-# Example GitHub URLs for testing
+# Example GitHub Pull Request URLs
 # Lines starting with # are comments and will be ignored
 # Empty lines are also ignored
 
-# Public repositories
-https://github.com/microsoft/playwright-python
-https://github.com/anthropics/anthropic-sdk-python
+# Public repository pull requests
+# https://github.com/microsoft/playwright-python/pull/1234
+# https://github.com/anthropics/anthropic-sdk-python/pull/567
 
-# You can add specific pages like issues or pull requests
-# https://github.com/microsoft/playwright-python/issues/1234
-# https://github.com/microsoft/playwright-python/pull/567
+# Note: The application will automatically click the "View details" button
+# on PR pages to expand merge information before capturing the PDF
 
-# Add your private repository URLs below (requires authentication)
-# https://github.com/your-org/your-private-repo
+# Add your pull request URLs below (private PRs require authentication)
+# https://github.com/your-org/your-repo/pull/123

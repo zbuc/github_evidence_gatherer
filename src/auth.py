@@ -4,12 +4,12 @@ Authentication management for GitHub using persistent browser context.
 import json
 import time
 from pathlib import Path
-from typing import Optional
-from playwright.sync_api import BrowserContext, Playwright
+from typing import Optional, Tuple
+from playwright.sync_api import BrowserContext, Playwright, Browser
 
 
 class AuthManager:
-    """Manages GitHub authentication using persistent browser context."""
+    """Manages GitHub authentication using Playwright's storage_state API."""
 
     def __init__(self, auth_dir: Path = Path("config/auth_data"), auth_expiry_days: int = 7):
         """
@@ -22,6 +22,7 @@ class AuthManager:
         self.auth_dir = auth_dir
         self.auth_expiry_days = auth_expiry_days
         self.timestamp_file = auth_dir / "auth_timestamp.json"
+        self.storage_state_file = auth_dir / "storage_state.json"
 
     def needs_authentication(self) -> bool:
         """
@@ -32,6 +33,10 @@ class AuthManager:
         """
         # Check if auth directory exists
         if not self.auth_dir.exists():
+            return True
+
+        # Check if storage state file exists
+        if not self.storage_state_file.exists():
             return True
 
         # Check if timestamp file exists
@@ -61,27 +66,32 @@ class AuthManager:
         with open(self.timestamp_file, 'w') as f:
             json.dump({'timestamp': time.time()}, f)
 
-    def create_context(self, playwright: Playwright, headless: bool = True) -> BrowserContext:
+    def create_context(self, playwright: Playwright, headless: bool = True, storage_state: Optional[str] = None) -> Tuple[Browser, BrowserContext]:
         """
-        Create a persistent browser context with authentication.
+        Create a browser context with optional authentication state loaded.
 
         Args:
             playwright: Playwright instance
             headless: Whether to run in headless mode
+            storage_state: Path to storage state file to load (optional)
 
         Returns:
-            BrowserContext with authentication loaded
+            Tuple of (Browser, BrowserContext) with authentication loaded if storage_state provided
         """
         self.auth_dir.mkdir(parents=True, exist_ok=True)
 
-        context = playwright.chromium.launch_persistent_context(
-            user_data_dir=str(self.auth_dir),
-            headless=headless
-        )
+        # Launch browser
+        browser = playwright.chromium.launch(headless=headless)
 
-        return context
+        # Create context with optional storage state
+        if storage_state and Path(storage_state).exists():
+            context = browser.new_context(storage_state=storage_state)
+        else:
+            context = browser.new_context()
 
-    def interactive_login(self, playwright: Playwright, login_url: str = "https://github.com/login") -> Optional[BrowserContext]:
+        return browser, context
+
+    def interactive_login(self, playwright: Playwright, login_url: str = "https://github.com/login") -> bool:
         """
         Perform interactive login by opening a browser for the user.
 
@@ -90,7 +100,7 @@ class AuthManager:
             login_url: URL to navigate to for login
 
         Returns:
-            Authenticated BrowserContext or None if login failed
+            True if login successful, False otherwise
         """
         print("\n" + "=" * 60)
         print("AUTHENTICATION REQUIRED")
@@ -101,8 +111,8 @@ class AuthManager:
         print(f"3. Once logged in, press Enter in this terminal")
         print("=" * 60 + "\n")
 
-        # Create persistent context in headed mode
-        context = self.create_context(playwright, headless=False)
+        # Create browser context in headed mode (without storage state)
+        browser, context = self.create_context(playwright, headless=False)
         page = context.new_page()
 
         # Navigate to login page
@@ -118,17 +128,27 @@ class AuthManager:
         if "login" in page.url:
             print("\nWarning: Login may not have been successful. Please try again.")
             context.close()
-            return None
+            browser.close()
+            return False
 
         print("\nAuthentication successful!")
+        print("Saving authentication state...")
+
+        # Save storage state (cookies, localStorage, etc.)
+        context.storage_state(path=str(self.storage_state_file))
 
         # Save timestamp
         self.save_auth_timestamp()
 
-        # Return the authenticated context - don't close it
-        return context
+        # Close the context and browser
+        context.close()
+        browser.close()
 
-    def get_authenticated_context(self, playwright: Playwright, headless: bool = True) -> Optional[BrowserContext]:
+        print("Authentication saved successfully!")
+
+        return True
+
+    def get_authenticated_context(self, playwright: Playwright, headless: bool = True) -> Optional[Tuple[Browser, BrowserContext]]:
         """
         Get an authenticated browser context, performing login if needed.
 
@@ -137,18 +157,21 @@ class AuthManager:
             headless: Whether to run in headless mode after authentication
 
         Returns:
-            Authenticated BrowserContext or None if authentication failed
+            Tuple of (Browser, BrowserContext) or None if authentication failed
         """
         # Check if authentication is needed
         if self.needs_authentication():
-            # Interactive login returns an authenticated context
-            # We keep this context open so the session persists for the first run
-            context = self.interactive_login(playwright)
-            if not context:
+            # Perform interactive login
+            success = self.interactive_login(playwright)
+            if not success:
                 return None
 
-            print("Using authenticated session (browser will remain visible for first run)...")
-            return context
+        # Create context with saved authentication state
+        print("Loading saved authentication...")
+        browser, context = self.create_context(
+            playwright,
+            headless=headless,
+            storage_state=str(self.storage_state_file)
+        )
 
-        # For subsequent runs with saved auth, use the requested headless mode
-        return self.create_context(playwright, headless=headless)
+        return browser, context

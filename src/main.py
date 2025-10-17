@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import List
 from urllib.parse import urlparse
-from playwright.sync_api import sync_playwright, Page, BrowserContext
+from playwright.sync_api import sync_playwright, Page, BrowserContext, Browser
 from auth import AuthManager
 
 
@@ -127,14 +127,16 @@ def run(playwright, urls: List[str]):
 
     # Get authenticated context (will prompt for login if needed)
     print("Authenticating with GitHub...")
-    context: BrowserContext = auth_manager.get_authenticated_context(
+    result = auth_manager.get_authenticated_context(
         playwright,
         headless=True
     )
 
-    if not context:
+    if not result:
         print("Authentication failed. Exiting.")
         return
+
+    browser, context = result
 
     # Create output directory if it doesn't exist
     output_dir = Path("out")
@@ -154,6 +156,19 @@ def run(playwright, urls: List[str]):
             # Navigate to the URL
             page.goto(url, wait_until="networkidle", timeout=30000)
             print(f"  Page title: {page.title()}")
+
+            # For pull requests, click "View details" button if present
+            try:
+                # Look for the "View details" button
+                view_details_button = page.locator('button.js-details-target:has-text("View details")')
+                if view_details_button.count() > 0:
+                    print(f"  Clicking 'View details' button...")
+                    view_details_button.first.click()
+                    # Wait for details to expand
+                    page.wait_for_timeout(1000)
+            except Exception as e:
+                # Button not found or couldn't be clicked - continue anyway
+                print(f"  Note: Could not click 'View details' button (may not be a PR page)")
 
             # Generate filename from URL
             filename = url_to_filename(url)
@@ -179,6 +194,7 @@ def run(playwright, urls: List[str]):
 
     # Cleanup
     context.close()
+    browser.close()
 
     # Print summary
     print(f"\n{'='*60}")
