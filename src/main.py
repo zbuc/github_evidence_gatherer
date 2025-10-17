@@ -1,19 +1,124 @@
 """
 Main application module for Playwright automation.
 """
-import os
+import argparse
+import re
+import sys
 from pathlib import Path
+from typing import List
+from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright, Page, BrowserContext
 from auth import AuthManager
 
 
-def run(playwright):
+def is_github_url(url: str) -> bool:
+    """
+    Validate if a URL is a GitHub URL.
+
+    Args:
+        url: URL to validate
+
+    Returns:
+        True if valid GitHub URL, False otherwise
+    """
+    try:
+        parsed = urlparse(url)
+        return parsed.netloc.lower() in ['github.com', 'www.github.com'] and parsed.scheme in ['http', 'https']
+    except Exception:
+        return False
+
+
+def url_to_filename(url: str) -> str:
+    """
+    Convert a GitHub URL to a valid PDF filename.
+
+    Args:
+        url: GitHub URL
+
+    Returns:
+        Valid filename for the PDF
+
+    Examples:
+        https://github.com/microsoft/playwright -> github_microsoft_playwright.pdf
+        https://github.com/user/repo/issues/123 -> github_user_repo_issues_123.pdf
+    """
+    try:
+        parsed = urlparse(url)
+        # Remove leading/trailing slashes and replace slashes with underscores
+        path = parsed.path.strip('/').replace('/', '_')
+        # Remove any characters that aren't alphanumeric, underscore, or hyphen
+        path = re.sub(r'[^\w\-]', '_', path)
+        # Limit filename length (reserve space for .pdf)
+        max_length = 200
+        if len(path) > max_length:
+            path = path[:max_length]
+        # Create filename
+        filename = f"github_{path}.pdf" if path else "github_homepage.pdf"
+        return filename
+    except Exception as e:
+        # Fallback to a timestamp-based name
+        import time
+        return f"github_page_{int(time.time())}.pdf"
+
+
+def read_urls_from_file(file_path: Path) -> List[str]:
+    """
+    Read URLs from a text file (one URL per line).
+
+    Args:
+        file_path: Path to the file containing URLs
+
+    Returns:
+        List of URLs (empty lines and lines starting with # are ignored)
+    """
+    urls = []
+    try:
+        with open(file_path, 'r') as f:
+            for line_num, line in enumerate(f, 1):
+                line = line.strip()
+                # Skip empty lines and comments
+                if not line or line.startswith('#'):
+                    continue
+                urls.append(line)
+        return urls
+    except FileNotFoundError:
+        print(f"Error: File not found: {file_path}")
+        sys.exit(1)
+    except Exception as e:
+        print(f"Error reading file {file_path}: {e}")
+        sys.exit(1)
+
+
+def run(playwright, urls: List[str]):
     """
     Main function to run Playwright automation.
 
     Args:
         playwright: Playwright instance
+        urls: List of GitHub URLs to process
     """
+    # Validate URLs
+    print(f"\nValidating {len(urls)} URL(s)...")
+    valid_urls = []
+    invalid_urls = []
+
+    for url in urls:
+        if is_github_url(url):
+            valid_urls.append(url)
+        else:
+            invalid_urls.append(url)
+
+    if invalid_urls:
+        print(f"\nWarning: {len(invalid_urls)} invalid GitHub URL(s) found and will be skipped:")
+        for url in invalid_urls:
+            print(f"  - {url}")
+
+    if not valid_urls:
+        print("\nError: No valid GitHub URLs to process.")
+        return
+
+    print(f"\n{len(valid_urls)} valid GitHub URL(s) to process.\n")
+
     # Initialize authentication manager
     auth_manager = AuthManager(
         auth_dir=Path("config/auth_data"),
@@ -21,6 +126,7 @@ def run(playwright):
     )
 
     # Get authenticated context (will prompt for login if needed)
+    print("Authenticating with GitHub...")
     context: BrowserContext = auth_manager.get_authenticated_context(
         playwright,
         headless=True
@@ -30,33 +136,99 @@ def run(playwright):
         print("Authentication failed. Exiting.")
         return
 
-    page: Page = context.new_page()
-
-    # Example: Navigate to a GitHub page that requires authentication
-    # Change this URL to your target GitHub page
-    page.goto("https://github.com/settings/profile")
-    print(f"Page title: {page.title()}")
-
-    # Add your automation logic here
-    # You can now access any GitHub pages that require authentication
-
     # Create output directory if it doesn't exist
     output_dir = Path("out")
     output_dir.mkdir(exist_ok=True)
 
-    # Export page as PDF
-    pdf_path = output_dir / "output.pdf"
-    page.pdf(path=str(pdf_path))
-    print(f"PDF saved to: {pdf_path}")
+    # Process each URL
+    successful = 0
+    failed = 0
+
+    for idx, url in enumerate(valid_urls, 1):
+        try:
+            print(f"\n[{idx}/{len(valid_urls)}] Processing: {url}")
+
+            # Create a new page for each URL
+            page: Page = context.new_page()
+
+            # Navigate to the URL
+            page.goto(url, wait_until="networkidle", timeout=30000)
+            print(f"  Page title: {page.title()}")
+
+            # Generate filename from URL
+            filename = url_to_filename(url)
+            pdf_path = output_dir / filename
+
+            # Export page as PDF
+            page.pdf(path=str(pdf_path))
+            print(f"  ✓ PDF saved: {pdf_path}")
+
+            # Close the page
+            page.close()
+            successful += 1
+
+        except Exception as e:
+            print(f"  ✗ Error processing {url}: {e}")
+            failed += 1
+            # Close the page if it was opened
+            try:
+                if 'page' in locals():
+                    page.close()
+            except:
+                pass
 
     # Cleanup
     context.close()
 
+    # Print summary
+    print(f"\n{'='*60}")
+    print(f"SUMMARY")
+    print(f"{'='*60}")
+    print(f"Total URLs processed: {len(valid_urls)}")
+    print(f"Successful: {successful}")
+    print(f"Failed: {failed}")
+    print(f"Output directory: {output_dir.absolute()}")
+    print(f"{'='*60}\n")
+
 
 def main():
     """Entry point for the application."""
+    parser = argparse.ArgumentParser(
+        description="GitHub Evidence Gatherer - Export GitHub pages to PDF",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  python src/main.py --urls urls.txt
+  python src/main.py -u my_github_urls.txt
+
+URL file format:
+  - One URL per line
+  - Lines starting with # are treated as comments
+  - Empty lines are ignored
+        """
+    )
+
+    parser.add_argument(
+        '--urls', '-u',
+        type=str,
+        required=True,
+        metavar='FILE',
+        help='Path to text file containing GitHub URLs (one per line)'
+    )
+
+    args = parser.parse_args()
+
+    # Read URLs from file
+    urls_file = Path(args.urls)
+    urls = read_urls_from_file(urls_file)
+
+    if not urls:
+        print(f"Error: No URLs found in {urls_file}")
+        sys.exit(1)
+
+    # Run the automation
     with sync_playwright() as playwright:
-        run(playwright)
+        run(playwright, urls)
 
 
 if __name__ == "__main__":

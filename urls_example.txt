@@ -1,0 +1,14 @@
+# Example GitHub URLs for testing
+# Lines starting with # are comments and will be ignored
+# Empty lines are also ignored
+
+# Public repositories
+https://github.com/microsoft/playwright-python
+https://github.com/anthropics/anthropic-sdk-python
+
+# You can add specific pages like issues or pull requests
+# https://github.com/microsoft/playwright-python/issues/1234
+# https://github.com/microsoft/playwright-python/pull/567
+
+# Add your private repository URLs below (requires authentication)
+# https://github.com/your-org/your-private-repo
