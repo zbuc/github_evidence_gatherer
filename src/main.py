@@ -89,6 +89,63 @@ def read_urls_from_file(file_path: Path) -> List[str]:
         sys.exit(1)
 
 
+def process_url(context: BrowserContext, url: str, output_dir: Path) -> bool:
+    """
+    Process a single URL: navigate, capture, and save as PDF.
+
+    Args:
+        context: Authenticated browser context
+        url: GitHub URL to process
+        output_dir: Directory to save PDF
+
+    Returns:
+        True if successful, False if failed
+    """
+    page = None
+    try:
+        # Create a new page for each URL
+        page = context.new_page()
+
+        # Navigate to the URL
+        page.goto(url, wait_until="networkidle", timeout=30000)
+        print(f"  Page title: {page.title()}")
+
+        # For pull requests, click "View details" button if present
+        try:
+            # Look for the "View details" button
+            view_details_button = page.locator('button.js-details-target:has-text("View details")')
+            if view_details_button.count() > 0:
+                print(f"  Clicking 'View details' button...")
+                view_details_button.first.click()
+                # Wait for details to expand
+                page.wait_for_timeout(1000)
+        except Exception as e:
+            # Button not found or couldn't be clicked - continue anyway
+            print(f"  Note: Could not click 'View details' button (may not be a PR page)")
+
+        # Generate filename from URL
+        filename = url_to_filename(url)
+        pdf_path = output_dir / filename
+
+        # Export page as PDF
+        page.pdf(path=str(pdf_path))
+        print(f"  ✓ PDF saved: {pdf_path}")
+
+        # Close the page
+        page.close()
+        return True
+
+    except Exception as e:
+        print(f"  ✗ Error: {e}")
+        # Close the page if it was opened
+        if page:
+            try:
+                page.close()
+            except:
+                pass
+        return False
+
+
 def run(playwright, urls: List[str]):
     """
     Main function to run Playwright automation.
@@ -142,55 +199,43 @@ def run(playwright, urls: List[str]):
     output_dir = Path("out")
     output_dir.mkdir(exist_ok=True)
 
-    # Process each URL
+    # Process each URL with retry logic
+    max_retries = 3
     successful = 0
-    failed = 0
+    failed_urls = []
+    retry_count = 0
+
+    # Initial pass
+    print("\n" + "="*60)
+    print("PROCESSING URLs")
+    print("="*60)
 
     for idx, url in enumerate(valid_urls, 1):
-        try:
-            print(f"\n[{idx}/{len(valid_urls)}] Processing: {url}")
-
-            # Create a new page for each URL
-            page: Page = context.new_page()
-
-            # Navigate to the URL
-            page.goto(url, wait_until="networkidle", timeout=30000)
-            print(f"  Page title: {page.title()}")
-
-            # For pull requests, click "View details" button if present
-            try:
-                # Look for the "View details" button
-                view_details_button = page.locator('button.js-details-target:has-text("View details")')
-                if view_details_button.count() > 0:
-                    print(f"  Clicking 'View details' button...")
-                    view_details_button.first.click()
-                    # Wait for details to expand
-                    page.wait_for_timeout(1000)
-            except Exception as e:
-                # Button not found or couldn't be clicked - continue anyway
-                print(f"  Note: Could not click 'View details' button (may not be a PR page)")
-
-            # Generate filename from URL
-            filename = url_to_filename(url)
-            pdf_path = output_dir / filename
-
-            # Export page as PDF
-            page.pdf(path=str(pdf_path))
-            print(f"  ✓ PDF saved: {pdf_path}")
-
-            # Close the page
-            page.close()
+        print(f"\n[{idx}/{len(valid_urls)}] Processing: {url}")
+        if process_url(context, url, output_dir):
             successful += 1
+        else:
+            failed_urls.append(url)
 
-        except Exception as e:
-            print(f"  ✗ Error processing {url}: {e}")
-            failed += 1
-            # Close the page if it was opened
-            try:
-                if 'page' in locals():
-                    page.close()
-            except:
-                pass
+    # Retry failed URLs up to max_retries times
+    attempt = 1
+    while failed_urls and attempt <= max_retries:
+        print(f"\n" + "="*60)
+        print(f"RETRY ATTEMPT {attempt}/{max_retries} ({len(failed_urls)} URLs)")
+        print("="*60)
+
+        urls_to_retry = failed_urls.copy()
+        failed_urls = []
+        retry_count += len(urls_to_retry)
+
+        for idx, url in enumerate(urls_to_retry, 1):
+            print(f"\n[Retry {attempt}][{idx}/{len(urls_to_retry)}] Processing: {url}")
+            if process_url(context, url, output_dir):
+                successful += 1
+            else:
+                failed_urls.append(url)
+
+        attempt += 1
 
     # Cleanup
     context.close()
@@ -200,10 +245,18 @@ def run(playwright, urls: List[str]):
     print(f"\n{'='*60}")
     print(f"SUMMARY")
     print(f"{'='*60}")
-    print(f"Total URLs processed: {len(valid_urls)}")
+    print(f"Total URLs: {len(valid_urls)}")
     print(f"Successful: {successful}")
-    print(f"Failed: {failed}")
+    print(f"Failed: {len(failed_urls)}")
+    if retry_count > 0:
+        print(f"Total retry attempts: {retry_count}")
     print(f"Output directory: {output_dir.absolute()}")
+
+    if failed_urls:
+        print(f"\nPermanently failed URLs ({len(failed_urls)}):")
+        for url in failed_urls:
+            print(f"  - {url}")
+
     print(f"{'='*60}\n")
 
 

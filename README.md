@@ -74,7 +74,9 @@ The application will:
 2. Authenticate with GitHub (if needed)
 3. Visit each URL in an authenticated browser context
 4. Export each page as a PDF with a descriptive filename
-5. Save all PDFs to the `out/` directory
+5. Automatically retry any failed URLs up to 3 times
+6. Save all PDFs to the `out/` directory
+7. Display a summary with success/failure statistics and retry counts
 
 ### First Run - GitHub Authentication
 
@@ -129,6 +131,8 @@ pytest tests/ --browser firefox
   - One URL per line, with support for comments and empty lines
   - Automatic validation of GitHub URLs
   - Detailed progress reporting and error handling
+  - **Automatic Retry**: Failed URLs are automatically retried up to 3 times
+  - Summary shows retry statistics and lists permanently failed URLs
 
 - **Smart PDF Naming**: PDFs are automatically named based on the URL structure
   - Example: `https://github.com/user/repo` → `github_user_repo.pdf`
@@ -172,7 +176,8 @@ The project uses:
   - Validates GitHub URLs and filters invalid ones
   - Uses `AuthManager` to get authenticated context
   - Processes multiple URLs in batch with progress tracking
+  - Automatically retries failed URLs up to 3 times
   - Automatically clicks "View details" on PR pages to expand merge information
   - Generates smart filenames from URL structure
   - Exports pages to PDF in the `out/` directory
-  - Provides detailed summary of successful/failed exports
+  - Provides detailed summary including retry statistics and permanently failed URLs
